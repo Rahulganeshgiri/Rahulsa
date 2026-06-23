@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Tasks - Azure SQL CRUD Demo</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #1a1d27;
+    --accent: #5b8def;
+    --accent-soft: #2a3a5c;
+    --text: #e6e8ee;
+    --text-dim: #9aa0ad;
+    --done: #3ddc97;
+    --danger: #e15c5c;
+    --border: #2a2d38;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 40px 16px;
+  }
+  .container { max-width: 680px; margin: 0 auto; }
+  h1 { font-size: 28px; margin-bottom: 4px; }
+  .subtitle { color: var(--text-dim); margin-bottom: 28px; font-size: 14px; }
+
+  form.task-form {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+    margin-bottom: 24px;
+  }
+  form.task-form input[type="text"],
+  form.task-form textarea {
+    width: 100%;
+    background: #11131a;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    font-size: 14px;
+    font-family: inherit;
+  }
+  form.task-form textarea { resize: vertical; min-height: 60px; }
+  .form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+  button {
+    cursor: pointer;
+    border: none;
+    border-radius: 8px;
+    padding: 9px 16px;
+    font-size: 14px;
+    font-weight: 600;
+    transition: opacity 0.15s ease;
+  }
+  button:hover { opacity: 0.85; }
+  .btn-primary { background: var(--accent); color: white; }
+  .btn-secondary { background: #2a2d38; color: var(--text); }
+  .btn-danger { background: transparent; color: var(--danger); padding: 6px 10px; }
+  .btn-toggle { background: transparent; color: var(--text-dim); padding: 6px 10px; }
+
+  ul.task-list { list-style: none; padding: 0; margin: 0; }
+  li.task-item {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .task-content { flex: 1; }
+  .task-title { font-weight: 600; font-size: 15px; }
+  .task-title.done { text-decoration: line-through; color: var(--text-dim); }
+  .task-desc { font-size: 13px; color: var(--text-dim); margin-top: 4px; }
+  .task-meta { font-size: 11px; color: #565b68; margin-top: 6px; }
+  .badge {
+    display: inline-block;
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 20px;
+    margin-left: 8px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .badge.done { background: rgba(61,220,151,0.15); color: var(--done); }
+  .task-actions { display: flex; gap: 4px; flex-shrink: 0; }
+  .empty-state { color: var(--text-dim); text-align: center; padding: 40px 0; font-size: 14px; }
+  .error-banner {
+    background: rgba(225,92,92,0.12);
+    border: 1px solid var(--danger);
+    color: var(--danger);
+    padding: 10px 14px;
+    border-radius: 8px;
+    margin-bottom: 16px;
+    font-size: 13px;
+    display: none;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>📋 Tasks</h1>
+  <p class="subtitle">Connected to Azure SQL Database</p>
+
+  <div class="error-banner" id="errorBanner"></div>
+
+  <form class="task-form" id="taskForm">
+    <input type="text" id="titleInput" placeholder="Task title" required />
+    <textarea id="descInput" placeholder="Description (optional)"></textarea>
+    <div class="form-actions">
+      <button type="button" class="btn-secondary" id="cancelEditBtn" style="display:none;">Cancel</button>
+      <button type="submit" class="btn-primary" id="submitBtn">Add Task</button>
+    </div>
+  </form>
+
+  <ul class="task-list" id="taskList"></ul>
+  <div class="empty-state" id="emptyState" style="display:none;">No tasks yet. Add one above.</div>
+</div>
+
+<script>
+const API_BASE = "/api/tasks";
+
+const taskForm = document.getElementById("taskForm");
+const titleInput = document.getElementById("titleInput");
+const descInput = document.getElementById("descInput");
+const submitBtn = document.getElementById("submitBtn");
+const cancelEditBtn = document.getElementById("cancelEditBtn");
+const taskList = document.getElementById("taskList");
+const emptyState = document.getElementById("emptyState");
+const errorBanner = document.getElementById("errorBanner");
+
+let editingTaskId = null;
+
+function showError(message) {
+  errorBanner.textContent = message;
+  errorBanner.style.display = "block";
+  setTimeout(() => { errorBanner.style.display = "none"; }, 5000);
+}
+
+async function fetchTasks() {
+  try {
+    const res = await fetch(API_BASE);
+    if (!res.ok) throw new Error("Failed to load tasks");
+    const tasks = await res.json();
+    renderTasks(tasks);
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+function renderTasks(tasks) {
+  taskList.innerHTML = "";
+  if (tasks.length === 0) {
+    emptyState.style.display = "block";
+    return;
+  }
+  emptyState.style.display = "none";
+
+  tasks.forEach(task => {
+    const li = document.createElement("li");
+    li.className = "task-item";
+
+    const created = task.created_at ? new Date(task.created_at).toLocaleString() : "";
+
+    li.innerHTML = `
+      <div class="task-content">
+        <span class="task-title ${task.is_done ? 'done' : ''}">${escapeHtml(task.title)}</span>
+        <span class="badge ${task.is_done ? 'done' : ''}">${task.is_done ? 'Done' : 'Pending'}</span>
+        ${task.description ? `<div class="task-desc">${escapeHtml(task.description)}</div>` : ""}
+        <div class="task-meta">Created: ${created}</div>
+      </div>
+      <div class="task-actions">
+        <button class="btn-toggle" data-action="toggle" data-id="${task.id}" data-done="${task.is_done}">
+          ${task.is_done ? '↺ Undo' : '✓ Done'}
+        </button>
+        <button class="btn-secondary" data-action="edit" data-id="${task.id}" data-title="${escapeHtml(task.title)}" data-desc="${escapeHtml(task.description || '')}">
+          Edit
+        </button>
+        <button class="btn-danger" data-action="delete" data-id="${task.id}">Delete</button>
+      </div>
+    `;
+    taskList.appendChild(li);
+  });
+}
+
+function escapeHtml(str) {
+  const div = document.createElement("div");
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+taskForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const title = titleInput.value.trim();
+  const description = descInput.value.trim();
+  if (!title) return;
+
+  try {
+    if (editingTaskId) {
+      const res = await fetch(`${API_BASE}/${editingTaskId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, description }),
+      });
+      if (!res.ok) throw new Error("Failed to update task");
+      exitEditMode();
+    } else {
+      const res = await fetch(API_BASE, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, description }),
+      });
+      if (!res.ok) throw new Error("Failed to create task");
+    }
+    taskForm.reset();
+    fetchTasks();
+  } catch (err) {
+    showError(err.message);
+  }
+});
+
+taskList.addEventListener("click", async (e) => {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  const action = btn.dataset.action;
+  const id = btn.dataset.id;
+
+  try {
+    if (action === "delete") {
+      if (!confirm("Delete this task?")) return;
+      const res = await fetch(`${API_BASE}/${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Failed to delete task");
+      fetchTasks();
+    }
+
+    if (action === "toggle") {
+      const currentlyDone = btn.dataset.done === "true";
+      const res = await fetch(`${API_BASE}/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_done: !currentlyDone }),
+      });
+      if (!res.ok) throw new Error("Failed to update task");
+      fetchTasks();
+    }
+
+    if (action === "edit") {
+      editingTaskId = id;
+      titleInput.value = btn.dataset.title;
+      descInput.value = btn.dataset.desc;
+      submitBtn.textContent = "Update Task";
+      cancelEditBtn.style.display = "inline-block";
+      titleInput.focus();
+    }
+  } catch (err) {
+    showError(err.message);
+  }
+});
+
+cancelEditBtn.addEventListener("click", () => {
+  exitEditMode();
+  taskForm.reset();
+});
+
+function exitEditMode() {
+  editingTaskId = null;
+  submitBtn.textContent = "Add Task";
+  cancelEditBtn.style.display = "none";
+}
+
+fetchTasks();
+</script>
+</body>
+</html>
